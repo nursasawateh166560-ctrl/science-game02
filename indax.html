@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR Bio-Science: ด่านที่ 1, ด่านที่ 2 และคลังความรู้</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Prompt', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background: #0f172a; 
+            touch-action: none;
+            user-select: none;
+        }
+        
+        .glass {
+            background: rgba(255, 255, 255, 0.12);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+
+        #video-element {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 0;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            pointer-events: none;
+        }
+        .interactive { pointer-events: auto; }
+
+        #ar-cursor {
+            position: absolute;
+            width: 50px; height: 50px;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.3);
+            border: 3px solid #fff;
+            box-shadow: 0 0 15px rgba(255,255,255,0.5);
+            transition: width 0.1s, height 0.1s, background 0.1s;
+            z-index: 50;
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #ar-cursor::after {
+            content: '';
+            width: 8px; height: 8px;
+            background: #fff;
+            border-radius: 50%;
+        }
+        #ar-cursor.mouth-open {
+            background: rgba(52, 211, 153, 0.9);
+            transform: translate(-50%, -50%) scale(0.8);
+            border-width: 5px;
+            border-color: #f59e0b;
+        }
+
+        .floating-item {
+            position: absolute;
+            width: 105px;
+            height: 105px;
+            border-radius: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: transform 0.1s linear, box-shadow 0.2s;
+            z-index: 30;
+            pointer-events: auto;
+        }
+        .floating-item.held {
+            z-index: 60;
+            transform: scale(1.2) rotate(5deg);
+            box-shadow: 0 0 30px rgba(245, 158, 11, 0.8);
+            border: 3px solid #f59e0b;
+        }
+
+        .category-bin {
+            transition: all 0.2s ease;
+        }
+        .category-bin.hovered {
+            transform: translateY(-8px) scale(1.05);
+            box-shadow: 0 0 35px rgba(52, 211, 153, 0.8);
+            border-color: #34d399;
+        }
+
+        @keyframes fadeInOut {
+            0% { opacity: 0; transform: translateY(10px); }
+            15% { opacity: 1; transform: translateY(0); }
+            85% { opacity: 1; transform: translateY(0); }
+            100% { opacity: 0; transform: translateY(-10px); }
+        }
+        .toast-animate {
+            animation: fadeInOut 3.5s ease forwards;
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <video id="video-element" autoplay playsinline></video>
+
+    <div id="ui-layer">
+        
+        <!-- Top controls -->
+        <div class="absolute top-4 right-4 z-50 interactive flex gap-3">
+            <button id="home-btn" onclick="returnToMenu()" class="hidden glass px-4 py-2 rounded-full font-bold text-xs md:text-sm bg-slate-800/80 hover:bg-slate-700 transition-all flex items-center gap-1">
+                🏠 กลับหน้าหลัก
+            </button>
+            <button id="knowledge-btn" onclick="openKnowledgeLibrary()" class="glass px-4 py-2 rounded-full font-bold text-xs md:text-sm bg-emerald-600/80 hover:bg-emerald-500 transition-all flex items-center gap-1 interactive">
+                📚 คลังความรู้
+            </button>
+            <button id="music-toggle" class="glass w-11 h-11 rounded-full flex items-center justify-center text-xl hover:bg-white/20 transition-all">
+                🔊
+            </button>
+        </div>
+
+        <!-- Educational Fact Toast Banner -->
+        <div id="educational-toast" class="hidden absolute top-20 left-1/2 -translate-x-1/2 z-50 glass px-6 py-3 rounded-2xl border-2 border-yellow-400 bg-slate-900/90 text-center max-w-lg w-11/12 shadow-2xl">
+            <p id="toast-title" class="text-xs font-bold text-yellow-300">💡 เกร็ดความรู้วิทยาศาสตร์ชีวภาพ</p>
+            <p id="toast-desc" class="text-xs md:text-sm text-white mt-1"></p>
+        </div>
+
+        <!-- Start Screen -->
+        <div id="start-screen" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/90 backdrop-blur-md interactive z-50 px-4 py-6 overflow-y-auto">
+            <div class="text-center max-w-2xl mb-6">
+                <span class="px-3 py-1 bg-emerald-500/30 border border-emerald-400/50 rounded-full text-emerald-300 text-xs font-semibold uppercase tracking-wider">AR Interactive Science Arcade</span>
+                <h1 class="text-2xl md:text-4xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-cyan-400 to-indigo-400 mt-3 mb-2 drop-shadow-lg">
+                    AR ผจญภัยโลกชีววิทยา (2 ด่าน + คลังความรู้)
+                </h1>
+                <p class="text-xs md:text-sm text-gray-300 leading-relaxed">
+                    เรียนรู้ลักษณะกลุ่มสิ่งมีชีวิตและบทบาทในระบบนิเวศผ่าน AR<br>
+                    <b>อ้าปากงับไอเทมด้วยตำแหน่งปาก</b> หรือใช้นิ้วจิ้มลากไปยังตะกร้าเป้าหมายให้ถูกต้อง!
+                </p>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl w-full mb-6">
+                <div class="glass p-4 rounded-2xl border-2 border-emerald-500/60 bg-emerald-950/40 flex flex-col items-center text-center">
+                    <span class="text-3xl mb-2">🌿</span>
+                    <h3 class="font-bold text-emerald-300 text-sm">ด่านที่ 1: จำแนกกลุ่มสิ่งมีชีวิต</h3>
+                    <p class="text-[11px] text-gray-300 mt-1">แบ่งกลุ่ม พืช สัตว์ และกลุ่มอื่นๆ เช่น เห็ดราและจุลินทรีย์</p>
+                </div>
+                <div class="glass p-4 rounded-2xl border-2 border-cyan-500/60 bg-cyan-950/40 flex flex-col items-center text-center">
+                    <span class="text-3xl mb-2">🌐</span>
+                    <h3 class="font-bold text-cyan-300 text-sm">ด่านที่ 2: บทบาทในระบบนิเวศ</h3>
+                    <p class="text-[11px] text-gray-300 mt-1">จำแนก ผู้ผลิต, ผู้บริโภค และผู้ย่อยสลาย</p>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap gap-4 justify-center">
+                <button onclick="startLevel(1)" class="px-8 py-3.5 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 text-white font-bold rounded-2xl shadow-xl shadow-emerald-500/30 text-base transition-all transform hover:scale-105">
+                    🚀 เริ่มเล่นด่านที่ 1 (40 วินาที)
+                </button>
+                <button onclick="openKnowledgeLibrary()" class="px-6 py-3.5 glass hover:bg-white/20 text-white font-bold rounded-2xl text-base transition-all border border-white/30">
+                    📚 เปิดคลังความรู้ทันที
+                </button>
+            </div>
+
+            <p id="loading-status" class="text-yellow-400 animate-pulse text-xs font-semibold text-center mt-4">กำลังเปิดกล้องและโหลด AI Model...</p>
+        </div>
+
+        <!-- Level Transition Screen -->
+        <div id="transition-screen" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 backdrop-blur-lg interactive z-50 text-center px-4 py-10">
+            <div class="glass p-6 md:p-8 rounded-3xl max-w-xl w-full border-t-4 border-emerald-400 relative">
+                <span class="text-5xl mb-3 block">🏆</span>
+                <h2 id="trans-title" class="text-2xl md:text-3xl font-bold text-white mb-2">ผ่านด่านที่ 1 สำเร็จ!</h2>
+                <p id="trans-desc" class="text-sm md:text-base text-gray-300 mb-6">ยอดเยี่ยมมาก! คุณทำคะแนนได้ดี เตรียมตัวลุยด่านที่ 2 (บทบาทในระบบนิเวศ)</p>
+                
+                <div class="bg-slate-800/60 p-4 rounded-xl mb-6 border border-white/10">
+                    <p class="text-xs text-gray-400">คะแนนปัจจุบันสะสม</p>
+                    <p class="text-3xl font-bold text-emerald-400" id="trans-score">0</p>
+                </div>
+
+                <button onclick="startLevel(2)" class="interactive w-full py-3.5 bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-600 hover:to-indigo-600 text-white rounded-xl text-base font-bold shadow-lg shadow-cyan-500/30 transition-all">
+                    🔥 ลุยด่านที่ 2 ต่อเนื่อง (40 วินาที)
+                </button>
+            </div>
+        </div>
+
+        <!-- Game Screen -->
+        <div id="game-screen" class="hidden absolute inset-0 flex flex-col justify-between p-4 md:p-6">
+            <div class="flex justify-between items-center w-full z-10 max-w-4xl mx-auto">
+                <div class="glass px-4 py-2 rounded-xl text-center">
+                    <p id="level-indicator" class="text-xs text-cyan-300 font-bold uppercase tracking-wide">ด่าน 1: จำแนกกลุ่มสิ่งมีชีวิต</p>
+                    <p class="text-xl font-bold text-white" id="score-display">0 คะแนน</p>
+                </div>
+                
+                <div class="glass px-6 py-2 rounded-xl text-center border-2 border-yellow-400/50">
+                    <p class="text-xs text-yellow-200 uppercase tracking-wide">เวลา</p>
+                    <p class="text-3xl font-bold text-yellow-400" id="timer-display">40</p>
+                </div>
+
+                <div class="glass px-4 py-2 rounded-xl text-center">
+                    <p class="text-xs text-emerald-200 uppercase tracking-wide">คอมโบ</p>
+                    <p class="text-2xl font-bold text-emerald-400" id="combo-display">x0</p>
+                </div>
+            </div>
+
+            <!-- Floating Area Container -->
+            <div id="floating-area" class="absolute inset-0 pointer-events-none"></div>
+
+            <!-- Dynamic Category Bins Container -->
+            <div id="bins-container" class="grid grid-cols-1 md:grid-cols-3 gap-3 w-full max-w-4xl mx-auto z-10 mb-2"></div>
+        </div>
+
+        <!-- End Screen with Post-Game Summary -->
+        <div id="end-screen" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 backdrop-blur-lg interactive z-50 text-center px-4 py-6 overflow-y-auto">
+            <div class="glass p-6 md:p-7 rounded-3xl max-w-2xl w-full border-t-4 border-yellow-400 relative my-auto">
+                <h1 class="text-2xl md:text-3xl font-bold text-white mb-1">🎉 สรุปผลภารกิจ AR Bio-Science</h1>
+                <p id="end-subtitle" class="text-xs md:text-sm text-emerald-400 mb-3 font-semibold">ยอดเยี่ยมมาก! คุณพิชิตครบทั้ง 2 ด่านเรียบร้อยแล้ว</p>
+                
+                <div class="grid grid-cols-2 gap-3 mb-4">
+                    <div class="bg-slate-800/60 p-3 rounded-xl border border-white/10">
+                        <p class="text-xs text-gray-300">คะแนนรวมทั้งหมด</p>
+                        <p class="text-2xl font-bold text-white" id="final-score">0</p>
+                    </div>
+                    <div class="bg-slate-800/60 p-3 rounded-xl border border-white/10">
+                        <p class="text-xs text-gray-300">คอมโบสูงสุด</p>
+                        <p class="text-2xl font-bold text-yellow-400" id="final-combo">x0</p>
+                    </div>
+                </div>
+
+                <!-- Post-Activity Educational Summary -->
+                <div class="bg-slate-800/80 p-4 rounded-2xl border border-emerald-500/30 text-left mb-5 max-h-48 overflow-y-auto">
+                    <h3 class="font-bold text-emerald-300 text-xs md:text-sm mb-2 flex items-center gap-1">
+                        <span>💡</span> สรุปเนื้อหาความรู้หลังเล่นเกมเสร็จ:
+                    </h3>
+                    <ul class="text-[11px] md:text-xs text-gray-200 space-y-2 list-disc pl-4 leading-relaxed">
+                        <li><b>กลุ่มพืช (Plants):</b> สิ่งมีชีวิตที่สร้างอาหารเองได้จากกระบวนการสังเคราะห์ด้วยแสง (เนื่องจากมีคลอโรฟิลล์) และไม่สามารถเคลื่อนที่ด้วยตนเองได้ (เช่น ดอกทานตะวัน, เฟิร์น)</li>
+                        <li><b>กลุ่มสัตว์ (Animals):</b> สิ่งมีชีวิตที่ไม่สามารถสร้างอาหารเองได้ ต้องกินพืชหรือสิ่งมีชีวิตอื่นเป็นอาหาร และส่วนใหญ่เคลื่อนที่ได้อย่างคล่องแคล่ว (เช่น กบ, ผีเสื้อ, สุนัข)</li>
+                        <li><b>กลุ่มที่ไม่ใช่พืชและสัตว์ (Others/Fungi):</b> เช่น เห็ดรา, ยีสต์ และจุลินทรีย์/แบคทีเรีย ทำหน้าที่ย่อยสลายสารอินทรีย์ ไม่จัดเป็นพืชเพราะไม่มีคลอโรฟิลล์ และไม่จัดเป็นสัตว์</li>
+                        <li><b>บทบาทในระบบนิเวศ (Ecosystem Roles):</b> ประกอบด้วย <i>ผู้ผลิต</i> (สร้างอาหารด้วยแสง), <i>ผู้บริโภค</i> (กินต่อเป็นทอดๆ ในห่วงโซ่อาหาร), และ <i>ผู้ย่อยสลาย</i> (คืนแร่ธาตุสู่ดิน)</li>
+                    </ul>
+                </div>
+                
+                <div class="flex flex-col sm:flex-row gap-3 mb-3">
+                    <button onclick="openKnowledgeLibrary()" class="interactive flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold shadow-lg transition-all flex items-center justify-center gap-1">
+                        📚 เปิดคลังความรู้ชีววิทยา
+                    </button>
+                    <button onclick="startLevel(1)" class="interactive flex-1 py-3 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-sm font-bold shadow-lg transition-all">
+                        🔄 เล่นใหม่อีกรอบ
+                    </button>
+                </div>
+                <button onclick="returnToMenu()" class="interactive w-full py-2.5 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-xs font-bold transition-all">
+                    🏠 กลับสู่เมนูหลัก
+                </button>
+            </div>
+        </div>
+
+        <!-- Knowledge Library Modal -->
+        <div id="knowledge-modal" class="hidden absolute inset-0 bg-slate-950/90 backdrop-blur-xl z-50 flex flex-col p-4 md:p-8 interactive overflow-y-auto">
+            <div class="max-w-4xl w-full mx-auto my-auto glass p-6 md:p-8 rounded-3xl border border-emerald-500/40 relative flex flex-col max-h-[90vh]">
+                <div class="flex justify-between items-center mb-6">
+                    <div>
+                        <span class="text-emerald-400 text-xs font-bold uppercase tracking-wider">Encyclopedia</span>
+                        <h2 class="text-xl md:text-2xl font-bold text-white">📚 คลังความรู้วิทยาศาสตร์ชีวภาพ</h2>
+                    </div>
+                    <button onclick="closeKnowledgeLibrary()" class="glass w-10 h-10 rounded-full flex items-center justify-center text-lg hover:bg-red-500/30 transition-all text-red-300 font-bold">
+                        ✕
+                    </button>
+                </div>
+
+                <!-- Filter Tabs -->
+                <div class="flex flex-wrap gap-2 mb-6">
+                    <button onclick="filterLibrary('all')" class="lib-tab px-4 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 text-white transition-all">ทั้งหมด</button>
+                    <button onclick="filterLibrary('bin1')" class="lib-tab px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-gray-300 hover:bg-slate-700 transition-all">🌿 กลุ่มพืช</button>
+                    <button onclick="filterLibrary('bin2')" class="lib-tab px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-gray-300 hover:bg-slate-700 transition-all">🐾 กลุ่มสัตว์</button>
+                    <button onclick="filterLibrary('bin3')" class="lib-tab px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-gray-300 hover:bg-slate-700 transition-all">🍄 กลุ่มอื่นๆ/เห็ดรา</button>
+                    <button onclick="filterLibrary('eco')" class="lib-tab px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-gray-300 hover:bg-slate-700 transition-all">🌐 บทบาทในระบบนิเวศ</button>
+                </div>
+
+                <!-- Library Grid Content -->
+                <div id="library-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3 overflow-y-auto pr-2 mb-4"></div>
+
+                <button onclick="closeKnowledgeLibrary()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-2xl shadow-lg transition-all text-center">
+                    🔙 ปิดคลังความรู้ / กลับสู่เกม
+                </button>
+            </div>
+        </div>
+
+        <!-- AR Mouth Cursor -->
+        <div id="ar-cursor" class="hidden"></div>
+    </div>
+
+    <script>
+        const level1Database = [
+            { emoji: '🌻', name: 'ดอกทานตะวัน', category: 'bin1', role: 'กลุ่มพืช', fact: 'สร้างอาหารเองได้ผ่านการสังเคราะห์ด้วยแสง เคลื่อนที่ไม่ได้' },
+            { emoji: '🌿', name: 'เฟิร์น', category: 'bin1', role: 'กลุ่มพืช', fact: 'เป็นพืชไร้ดอก สร้างอาหารเองได้ ชอบความชื้น' },
+            { emoji: '🥭', name: 'ต้นมะม่วง', category: 'bin1', role: 'กลุ่มพืช', fact: 'มีราก ลำต้น ใบ และผลไม้ มีคลอโรฟิลล์สีเขียว' },
+            { emoji: '🌱', name: 'สาหร่ายหางกระรอก', category: 'bin1', role: 'กลุ่มพืช', fact: 'พืชน้ำ สร้างอาหารเองได้และใช้ออกซิเจนในน้ำ' },
+            { emoji: '🐸', name: 'กบ', category: 'bin2', role: 'กลุ่มสัตว์', fact: 'เคลื่อนที่ได้ กินแมลงเป็นอาหาร มีการเจริญเติบโตเป็นวัฏจักร' },
+            { emoji: '🦋', name: 'ผีเสื้อ', category: 'bin2', role: 'กลุ่มสัตว์', fact: 'เป็นแมลง เคลื่อนที่ด้วยปีก กินน้ำหวานจากดอกไม้' },
+            { emoji: '🦉', name: 'นกฮูก', category: 'bin2', role: 'กลุ่มสัตว์', fact: 'สัตว์มีกระดูกสันหลัง มีขนปกคลุมและบินได้' },
+            { emoji: '🐕', name: 'สุนัข', category: 'bin2', role: 'กลุ่มสัตว์', fact: 'สัตว์เลี้ยงลูกด้วยน้ำนม เคลื่อนที่รวดเร็วและมีระบบประสาทซับซ้อน' },
+            { emoji: '🍄', name: 'เห็ดหอม', category: 'bin3', role: 'กลุ่มที่ไม่ใช่พืชและสัตว์', fact: 'ไม่ใช่พืชเพราะไม่มีคลอโรฟิลล์ และไม่ใช่สัตว์เพราะสร้างเนื้อเยื่อเองไม่ได้ จัดเป็นกลุ่มเห็ดรา (Fungi)' },
+            { emoji: '🧫', name: 'แบคทีเรียแลคโต', category: 'bin3', role: 'กลุ่มที่ไม่ใช่พืชและสัตว์', fact: 'จุลินทรีย์เซลล์เดียวขนาดจิ๋ว ไม่จัดอยู่ในพืชหรือสัตว์' },
+            { emoji: '🍞', name: 'ราดำบนขนมปัง', category: 'bin3', role: 'กลุ่มที่ไม่ใช่พืชและสัตว์', fact: 'จัดอยู่ในกลุ่มเชื้อรา ทำหน้าที่ย่อยสลายซากสารอินทรีย์' },
+            { emoji: '🍺', name: 'ยีสต์ทำขนมปัง', category: 'bin3', role: 'กลุ่มที่ไม่ใช่พืชและสัตว์', fact: 'จุลินทรีย์ฟู่อาหาร เป็นสิ่งมีชีวิตเซลล์เดียวกลุ่มเห็ดรา' }
+        ];
+
+        const level2Database = [
+            { emoji: '🌾', name: 'ต้นข้าว', category: 'eco-producer', role: 'ผู้ผลิต (Producer)', fact: 'สร้างอาหารเองได้จากกระบวนการสังเคราะห์ด้วยแสง เป็นฐานอาหารหลัก' },
+            { emoji: '🌳', name: 'ต้นไม้ใหญ่', category: 'eco-producer', role: 'ผู้ผลิต (Producer)', fact: 'ผลิตออกซิเจนและเป็นแหล่งอาหาร พลังงานเริ่มต้นในระบบนิเวศป่าไม้' },
+            { emoji: '🌿', name: 'หญ้าป่า', category: 'eco-producer', role: 'ผู้ผลิต (Producer)', fact: 'พืชขนาดเล็กที่เป็นอาหารของสัตว์กินพืช' },
+            { emoji: '🐰', name: 'กระต่ายป่า', category: 'eco-consumer', role: 'ผู้บริโภค (Consumer)', fact: 'สัตว์กินพืชเป็นอาหาร (Herbivore) จัดเป็นผู้บริโภคอันดับที่ 1' },
+            { emoji: '🦁', name: 'สิงโตป่า', category: 'eco-consumer', role: 'ผู้บริโภค (Consumer)', fact: 'สัตว์กินเนื้อเป็นอาหาร (Carnivore) จัดเป็นผู้บริโภคอันดับสูงในห่วงโซ่อาหาร' },
+            { emoji: '🦅', name: 'เหยี่ยว', category: 'eco-consumer', role: 'ผู้บริโภค (Consumer)', fact: 'นกนักล่าผู้บริโภคเนื้อสัตว์ ควบคุมประชากรในห่วงโซ่อาหาร' },
+            { emoji: '🍄', name: 'เห็ดป่า', category: 'eco-decomposer', role: 'ผู้ย่อยสลาย (Decomposer)', fact: 'ย่อยสลายซากพืชซากสัตว์ให้กลายเป็นแร่ธาตุคืนสู่ดิน' },
+            { emoji: '🪱', name: 'ไส้เดือนดิน', category: 'eco-decomposer', role: 'ผู้ย่อยสลาย / สัตว์หน้าดิน', fact: 'ช่วยย่อยอินทรียวัตถุและพรวนดินให้ร่วนซุย' },
+            { emoji: '🦠', name: 'จุลินทรีย์ดิน', category: 'eco-decomposer', role: 'ผู้ย่อยสลาย (Decomposer)', fact: 'ย่อยสลายโมเลกุลใหญ่ให้เป็นอนินทรียวัตถุที่พืชนำกลับไปใช้ได้' }
+        ];
+
+        const binConfigsLevel1 = [
+            { id: 'bin1', icon: '🌿', title: 'กลุ่มพืช', desc: 'สร้างอาหารเองได้ เคลื่อนที่ไม่ได้', border: 'border-emerald-500', bg: 'bg-emerald-950/60' },
+            { id: 'bin2', icon: '🐾', title: 'กลุ่มสัตว์', desc: 'สร้างอาหารเองไม่ได้ เคลื่อนที่ได้', border: 'border-blue-500', bg: 'bg-blue-950/60' },
+            { id: 'bin3', icon: '🍄', title: 'ไม่ใช่พืชและสัตว์', desc: 'เห็ดราและจุลินทรีย์ย่อยสลาย', border: 'border-purple-500', bg: 'bg-purple-950/60' }
+        ];
+
+        const binConfigsLevel2 = [
+            { id: 'eco-producer', icon: '🌿', title: 'ผู้ผลิต (Producer)', desc: 'สร้างอาหารเองได้ด้วยแสง', border: 'border-emerald-500', bg: 'bg-emerald-950/60' },
+            { id: 'eco-consumer', icon: '🐾', title: 'ผู้บริโภค (Consumer)', desc: 'กินสิ่งมีชีวิตอื่นเป็นอาหาร', border: 'border-blue-500', bg: 'bg-blue-950/60' },
+            { id: 'eco-decomposer', icon: '🍄', title: 'ผู้ย่อยสลาย (Decomposer)', desc: 'ย่อยซากอินทรีย์คืนแร่ธาตุ', border: 'border-amber-500', bg: 'bg-amber-950/60' }
+        ];
+
+        let currentLevel = 1;
+        let score = 0;
+        let combo = 0;
+        let maxCombo = 0;
+        let timeLeft = 40;
+        let timerInterval = null;
+        let isGameRunning = false;
+        let wasGameRunning = false;
+
+        let cursorX = window.innerWidth / 2;
+        let cursorY = window.innerHeight / 2;
+        let isMouthOpen = false;
+        let heldItem = null;
+
+        let floatingItems = [];
+        let spawnInterval = null;
+
+        const elStartScreen = document.getElementById('start-screen');
+        const elTransitionScreen = document.getElementById('transition-screen');
+        const elGameScreen = document.getElementById('game-screen');
+        const elEndScreen = document.getElementById('end-screen');
+        const elHomeBtn = document.getElementById('home-btn');
+        const elKnowledgeBtn = document.getElementById('knowledge-btn');
+        const elLoadingStatus = document.getElementById('loading-status');
+        const elScore = document.getElementById('score-display');
+        const elTimer = document.getElementById('timer-display');
+        const elCombo = document.getElementById('combo-display');
+        const elCursor = document.getElementById('ar-cursor');
+        const elFloatingArea = document.getElementById('floating-area');
+        const elBinsContainer = document.getElementById('bins-container');
+        const elToast = document.getElementById('educational-toast');
+        const elToastDesc = document.getElementById('toast-desc');
+        const elKnowledgeModal = document.getElementById('knowledge-modal');
+        const elLibraryGrid = document.getElementById('library-grid');
+        
+        const musicToggleBtn = document.getElementById('music-toggle');
+        let isMusicPlaying = true;
+
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        let audioCtx = null;
+        let bgmInterval = null;
+        const melodyNotes = [261.63, 329.63, 392.00, 523.25, 440.00, 392.00, 329.63, 293.66];
+        let noteIndex = 0;
+
+        const soundEffects = {
+            playTone: (freq, type, duration, vol = 0.1) => {
+                try {
+                    if (!audioCtx) audioCtx = new AudioContext();
+                    if (audioCtx.state === 'suspended') audioCtx.resume();
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                    osc.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    osc.start();
+                    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
+                    osc.stop(audioCtx.currentTime + duration);
+                } catch(e) {}
+            },
+            grab: () => soundEffects.playTone(440, 'sine', 0.1, 0.2),
+            correct: () => {
+                soundEffects.playTone(523.25, 'sine', 0.1, 0.2); 
+                setTimeout(() => soundEffects.playTone(659.25, 'sine', 0.15, 0.2), 100); 
+                setTimeout(() => soundEffects.playTone(783.99, 'sine', 0.2, 0.2), 200); 
+            },
+            wrong: () => soundEffects.playTone(180, 'sawtooth', 0.25, 0.15),
+            win: () => {
+                [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => { 
+                    setTimeout(() => soundEffects.playTone(freq, 'sine', 0.3, 0.2), i * 150);
+                });
+            }
+        };
+
+        function startProceduralBGM() {
+            if (bgmInterval) clearInterval(bgmInterval);
+            bgmInterval = setInterval(() => {
+                if (!isMusicPlaying || !audioCtx) return;
+                try {
+                    const freq = melodyNotes[noteIndex % melodyNotes.length];
+                    soundEffects.playTone(freq, 'triangle', 0.25, 0.05);
+                    if (noteIndex % 4 === 0) {
+                        soundEffects.playTone(130.81, 'sine', 0.4, 0.08);
+                    }
+                    noteIndex++;
+                } catch(e) {}
+            }, 300);
+        }
+
+        function stopProceduralBGM() {
+            if (bgmInterval) {
+                clearInterval(bgmInterval);
+                bgmInterval = null;
+            }
+        }
+
+        musicToggleBtn.addEventListener('click', () => {
+            isMusicPlaying = !isMusicPlaying;
+            if (isMusicPlaying) {
+                musicToggleBtn.innerText = "🔊";
+                if (isGameRunning) startProceduralBGM();
+            } else {
+                musicToggleBtn.innerText = "🔇";
+                stopProceduralBGM();
+            }
+        });
+
+        function showEducationalToast(itemData) {
+            elToastDesc.innerHTML = `<b>${itemData.emoji} ${itemData.name}</b> (${itemData.role}):<br>${itemData.fact}`;
+            elToast.classList.remove('hidden');
+            elToast.classList.remove('toast-animate');
+            void elToast.offsetWidth;
+            elToast.classList.add('toast-animate');
+            setTimeout(() => {
+                elToast.classList.add('hidden');
+            }, 3500);
+        }
+
+        function setupBins(level) {
+            elBinsContainer.innerHTML = '';
+            const configs = level === 1 ? binConfigsLevel1 : binConfigsLevel2;
+            configs.forEach(bin => {
+                const div = document.createElement('div');
+                div.id = `bin-${bin.id}`;
+                div.dataset.category = bin.id;
+                div.className = `category-bin glass p-4 rounded-2xl flex md:flex-col items-center justify-center gap-2 border-2 ${bin.border} ${bin.bg} interactive text-center`;
+                div.innerHTML = `
+                    <span class="text-3xl md:text-4xl">${bin.icon}</span>
+                    <div>
+                        <h4 class="font-bold text-white text-sm md:text-base">${bin.title}</h4>
+                        <p class="text-[10px] text-gray-300">${bin.desc}</p>
+                    </div>
+                `;
+                elBinsContainer.appendChild(div);
+            });
+        }
+
+        function spawnItem() {
+            if (!isGameRunning || floatingItems.length >= 5) return;
+
+            const db = currentLevel === 1 ? level1Database : level2Database;
+            const baseData = db[Math.floor(Math.random() * db.length)];
+            const el = document.createElement('div');
+            el.className = 'floating-item glass';
+            el.innerHTML = `<span class="text-3xl">${baseData.emoji}</span><span class="text-[10px] font-bold text-white mt-1 text-center px-1">${baseData.name}</span>`;
+            
+            const x = Math.random() * (window.innerWidth - 220) + 110;
+            const y = Math.random() * (window.innerHeight - 380) + 120;
+            
+            el.style.left = `${x}px`;
+            el.style.top = `${y}px`;
+
+            elFloatingArea.appendChild(el);
+
+            const itemObj = {
+                id: Math.random().toString(36).substring(2, 9),
+                data: baseData,
+                element: el,
+                x: x,
+                y: y,
+                vx: (Math.random() - 0.5) * 2.5,
+                vy: (Math.random() - 0.5) * 2.5,
+                isHeld: false
+            };
+
+            el.addEventListener('pointerdown', (e) => {
+                if (!isGameRunning) return;
+                if (!heldItem) {
+                    heldItem = itemObj;
+                    itemObj.isHeld = true;
+                    el.classList.add('held');
+                    soundEffects.grab();
+                }
+            });
+
+            floatingItems.push(itemObj);
+        }
+
+        function startLevel(lvl) {
+            currentLevel = lvl;
+            if (!audioCtx) audioCtx = new AudioContext();
+            if(audioCtx.state === 'suspended') audioCtx.resume();
+            
+            if(isMusicPlaying) startProceduralBGM();
+
+            setupBins(currentLevel);
+
+            elStartScreen.classList.add('opacity-0');
+            elTransitionScreen.classList.add('hidden');
+            elEndScreen.classList.add('hidden');
+
+            setTimeout(() => {
+                elStartScreen.classList.add('hidden');
+                elGameScreen.classList.remove('hidden');
+                elHomeBtn.classList.remove('hidden');
+                elKnowledgeBtn.classList.add('hidden');
+                elCursor.classList.remove('hidden');
+                
+                isGameRunning = true;
+                if (currentLevel === 1) {
+                    score = 0;
+                    combo = 0;
+                    maxCombo = 0;
+                }
+                timeLeft = 40;
+                heldItem = null;
+                floatingItems = [];
+                elFloatingArea.innerHTML = '';
+                
+                document.getElementById('level-indicator').innerText = currentLevel === 1 ? "ด่าน 1: จำแนกกลุ่มสิ่งมีชีวิต" : "ด่าน 2: บทบาทในระบบนิเวศ";
+                updateHUD();
+                startTimer();
+
+                for(let i=0; i<4; i++) spawnItem();
+                if (spawnInterval) clearInterval(spawnInterval);
+                spawnInterval = setInterval(spawnItem, 3500);
+
+                requestAnimationFrame(gameLoop);
+            }, 300);
+        }
+
+        function returnToMenu() {
+            isGameRunning = false;
+            wasGameRunning = false;
+            if (timerInterval) clearInterval(timerInterval);
+            if (spawnInterval) clearInterval(spawnInterval);
+            stopProceduralBGM();
+
+            elGameScreen.classList.add('hidden');
+            elTransitionScreen.classList.add('hidden');
+            elEndScreen.classList.add('hidden');
+            elHomeBtn.classList.add('hidden');
+            elKnowledgeBtn.classList.remove('hidden');
+            elCursor.classList.add('hidden');
+            elStartScreen.classList.remove('hidden');
+            elStartScreen.classList.remove('opacity-0');
+        }
+
+        function startTimer() {
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                if (!isGameRunning) return;
+                timeLeft--;
+                elTimer.innerText = timeLeft;
+                if (timeLeft <= 10 && timeLeft > 0) {
+                    soundEffects.playTone(880, 'sine', 0.1, 0.1);
+                    elTimer.classList.add('animate-ping', 'text-red-500');
+                    setTimeout(() => elTimer.classList.remove('animate-ping', 'text-red-500'), 200);
+                }
+                if (timeLeft <= 0) {
+                    endLevelOrGame();
+                }
+            }, 1000);
+        }
+
+        function updateHUD() {
+            elScore.innerText = `${score} คะแนน`;
+            elCombo.innerText = `x${combo}`;
+        }
+
+        function updateGameScore(isCorrect, itemObj) {
+            const targetBin = document.getElementById(`bin-${itemObj.data.category}`);
+            if (isCorrect) {
+                soundEffects.correct();
+                score += 10 + (combo * 2);
+                combo++;
+                if (combo > maxCombo) maxCombo = combo;
+                if (targetBin) {
+                    targetBin.classList.add('ring-4', 'ring-emerald-400', 'bg-emerald-900/80');
+                    setTimeout(() => targetBin.classList.remove('ring-4', 'ring-emerald-400', 'bg-emerald-900/80'), 400);
+                }
+                showEducationalToast(itemObj.data);
+            } else {
+                soundEffects.wrong();
+                combo = 0;
+                if (targetBin) {
+                    targetBin.classList.add('ring-4', 'ring-red-400', 'bg-red-950/80');
+                    setTimeout(() => targetBin.classList.remove('ring-4', 'ring-red-400', 'bg-red-950/80'), 400);
+                }
+            }
+            updateHUD();
+
+            itemObj.element.remove();
+            floatingItems = floatingItems.filter(i => i.id !== itemObj.id);
+            heldItem = null;
+        }
+
+        function endLevelOrGame() {
+            isGameRunning = false;
+            wasGameRunning = false;
+            if (timerInterval) clearInterval(timerInterval);
+            if (spawnInterval) clearInterval(spawnInterval);
+            stopProceduralBGM();
+
+            elGameScreen.classList.add('hidden');
+            elCursor.classList.add('hidden');
+            elKnowledgeBtn.classList.remove('hidden');
+
+            if (currentLevel === 1) {
+                document.getElementById('trans-score').innerText = score;
+                elTransitionScreen.classList.remove('hidden');
+                soundEffects.win();
+            } else {
+                elEndScreen.classList.remove('hidden');
+                document.getElementById('final-score').innerText = score;
+                document.getElementById('final-combo').innerText = `x${maxCombo}`;
+                soundEffects.win();
+            }
+        }
+
+        const videoElement = document.getElementById('video-element');
+        const UPPER_LIP = 13;
+        const LOWER_LIP = 14;
+        let faceLandmarks = null;
+
+        function onResults(results) {
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                faceLandmarks = results.multiFaceLandmarks[0];
+            } else {
+                faceLandmarks = null;
+            }
+        }
+
+        const faceMesh = new FaceMesh({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+        }});
+        
+        faceMesh.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: false,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+        
+        faceMesh.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                try {
+                    await faceMesh.send({image: videoElement});
+                } catch (e) {}
+            },
+            width: 1280,
+            height: 720
+        });
+
+        camera.start()
+            .then(() => {
+                elLoadingStatus.innerText = "✅ กล้องพร้อมแล้ว! เลือกด่านหรือเปิดคลังความรู้ได้เลย";
+                elLoadingStatus.classList.replace('text-yellow-400', 'text-emerald-400');
+                elLoadingStatus.classList.remove('animate-pulse');
+            })
+            .catch(err => {
+                elLoadingStatus.innerText = "❌ กรุณาอนุญาตการใช้งานกล้องเพื่อเล่นเกม AR";
+                elLoadingStatus.classList.replace('text-yellow-400', 'text-red-400');
+            });
+
+        function checkCollision(x1, y1, x2, y2, radius) {
+            const dx = x1 - x2;
+            const dy = y1 - y2;
+            return Math.sqrt(dx * dx + dy * dy) < radius;
+        }
+
+        function gameLoop() {
+            if (!isGameRunning) return;
+
+            if (faceLandmarks) {
+                const upperLip = faceLandmarks[UPPER_LIP];
+                const lowerLip = faceLandmarks[LOWER_LIP];
+                
+                const mouthCenterX = (upperLip.x + lowerLip.x) / 2;
+                const mouthCenterY = (upperLip.y + lowerLip.y) / 2;
+                
+                const targetCursorX = (1 - mouthCenterX) * window.innerWidth;
+                const targetCursorY = mouthCenterY * window.innerHeight;
+
+                cursorX += (targetCursorX - cursorX) * 0.4;
+                cursorY += (targetCursorY - cursorY) * 0.4;
+
+                elCursor.style.left = `${cursorX}px`;
+                elCursor.style.top = `${cursorY}px`;
+
+                const mouthDist = lowerLip.y - upperLip.y;
+                const currentMouthOpen = mouthDist > 0.035;
+
+                if (currentMouthOpen) {
+                    elCursor.classList.add('mouth-open');
+                } else {
+                    elCursor.classList.remove('mouth-open');
+                }
+
+                if (currentMouthOpen && !isMouthOpen) {
+                    if (!heldItem) {
+                        for (let item of floatingItems) {
+                            if (checkCollision(cursorX, cursorY, item.x + 52, item.y + 52, 60)) {
+                                heldItem = item;
+                                item.isHeld = true;
+                                item.element.classList.add('held');
+                                soundEffects.grab();
+                                break;
+                            }
+                        }
+                    } else {
+                        checkDrop(heldItem);
+                    }
+                }
+
+                isMouthOpen = currentMouthOpen;
+            }
+
+            for (let item of floatingItems) {
+                if (item === heldItem) {
+                    item.x = cursorX - 52;
+                    item.y = cursorY - 52;
+                } else {
+                    item.x += item.vx;
+                    item.y += item.vy;
+
+                    if (item.x < 20 || item.x > window.innerWidth - 125) item.vx *= -1;
+                    if (item.y < 80 || item.y > window.innerHeight - 200) item.vy *= -1;
+                }
+                item.element.style.left = `${item.x}px`;
+                item.element.style.top = `${item.y}px`;
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function checkDrop(itemObj) {
+            const bins = document.querySelectorAll('.category-bin');
+            let droppedCategory = null;
+
+            for (let bin of bins) {
+                const rect = bin.getBoundingClientRect();
+                if (cursorX >= rect.left && cursorX <= rect.right && cursorY >= rect.top && cursorY <= rect.bottom) {
+                    droppedCategory = bin.dataset.category;
+                    break;
+                }
+            }
+
+            if (droppedCategory) {
+                const isCorrect = droppedCategory === itemObj.data.category;
+                updateGameScore(isCorrect, itemObj);
+            } else {
+                itemObj.isHeld = false;
+                itemObj.element.classList.remove('held');
+                heldItem = null;
+            }
+        }
+
+        function openKnowledgeLibrary() {
+            if (isGameRunning) {
+                wasGameRunning = true;
+                isGameRunning = false;
+                if (timerInterval) clearInterval(timerInterval);
+                if (spawnInterval) clearInterval(spawnInterval);
+                stopProceduralBGM();
+            } else {
+                wasGameRunning = false;
+            }
+            elKnowledgeModal.classList.remove('hidden');
+            filterLibrary('all');
+        }
+
+        function closeKnowledgeLibrary() {
+            elKnowledgeModal.classList.add('hidden');
+            if (wasGameRunning) {
+                wasGameRunning = false;
+                isGameRunning = true;
+                if (isMusicPlaying) startProceduralBGM();
+                startTimer();
+                if (spawnInterval) clearInterval(spawnInterval);
+                spawnInterval = setInterval(spawnItem, 3500);
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function filterLibrary(category) {
+            document.querySelectorAll('.lib-tab').forEach(tab => {
+                tab.classList.replace('bg-emerald-500', 'bg-slate-800');
+                tab.classList.replace('text-white', 'text-gray-300');
+            });
+            event && event.target.classList.replace('bg-slate-800', 'bg-emerald-500');
+            event && event.target.classList.replace('text-gray-300', 'text-white');
+
+            elLibraryGrid.innerHTML = '';
+            
+            let combinedDB = [];
+            if (category === 'all') {
+                combinedDB = [...level1Database, ...level2Database];
+            } else if (category === 'eco') {
+                combinedDB = level2Database;
+            } else {
+                combinedDB = level1Database.filter(item => item.category === category);
+            }
+
+            const uniqueMap = new Map();
+            combinedDB.forEach(item => uniqueMap.set(item.name, item));
+            const itemsToDisplay = Array.from(uniqueMap.values());
+
+            itemsToDisplay.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'glass p-4 rounded-2xl border border-white/10 flex items-start gap-3 bg-slate-900/60';
+                card.innerHTML = `
+                    <span class="text-4xl p-2 bg-slate-800/80 rounded-xl flex items-center justify-center">${item.emoji}</span>
+                    <div class="flex-1">
+                        <div class="flex items-center justify-between">
+                            <h4 class="font-bold text-white text-sm md:text-base">${item.name}</h4>
+                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">${item.role}</span>
+                        </div>
+                        <p class="text-xs text-gray-300 mt-1 leading-relaxed">${item.fact}</p>
+                    </div>
+                `;
+                elLibraryGrid.appendChild(card);
+            });
+        }
+    </script>
+</body>
+</html>
